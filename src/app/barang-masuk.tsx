@@ -243,12 +243,26 @@ export default function BarangMasukScreen() {
           <Ionicons name="chevron-forward" size={15} color="#0F766E" />
         </AnimatedPressable>
 
-        <AnimatedPressable
-          onPress={() => handleDelete(item)}
-          contentStyle={styles.deleteIconBtn}
-        >
-          <Ionicons name="trash-outline" size={16} color="#DC2626" />
-        </AnimatedPressable>
+        <View style={styles.cardActionsGroup}>
+          <AnimatedPressable
+            onPress={() =>
+              router.push({
+                pathname: "/barang-masuk-form",
+                params: { id: String(item.id) },
+              } as never)
+            }
+            contentStyle={styles.editIconBtn}
+          >
+            <Ionicons name="create-outline" size={16} color="#2563EB" />
+          </AnimatedPressable>
+
+          <AnimatedPressable
+            onPress={() => handleDelete(item)}
+            contentStyle={styles.deleteIconBtn}
+          >
+            <Ionicons name="trash-outline" size={16} color="#DC2626" />
+          </AnimatedPressable>
+        </View>
       </View>
     </Animated.View>
   );

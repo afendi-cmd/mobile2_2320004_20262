@@ -197,6 +197,23 @@ export async function createBarangMasukApi(
   return handleApiResponse<BarangMasukDetailResponse>(response);
 }
 
+export async function updateBarangMasukApi(
+  token: string,
+  id: number,
+  payload: BarangMasukStorePayload,
+): Promise<BarangMasukDetailResponse> {
+  const response = await fetch(`${API_ENDPOINTS.BARANG_MASUK}/${id}`, {
+    method: "PUT",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  return handleApiResponse<BarangMasukDetailResponse>(response);
+}
+
 export async function fetchBarangMasukByIdApi(
   token: string,
   id: number,

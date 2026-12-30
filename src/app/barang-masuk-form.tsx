@@ -4,12 +4,14 @@ import {
   BarangMasukProdukRef,
   BarangMasukSupplierRef,
   createBarangMasukApi,
+  fetchBarangMasukByIdApi,
   fetchBarangMasukReferensiApi,
+  updateBarangMasukApi,
 } from "@/services/barangMasukService";
 import { formatRupiah } from "@/services/produkService";
 import { barangMasukStyles as styles } from "@/styles/barangMasukStyles";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -31,11 +33,15 @@ interface CartItem {
   produk: BarangMasukProdukRef;
   jumlah: string;
   harga_beli: string;
+  originalJumlah: number;
+  originalHargaBeli: number;
 }
 
 export default function BarangMasukFormScreen() {
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, 20);
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const editId = id ? Number(id) : null;
 
   const [loadingInit, setLoadingInit] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -48,6 +54,12 @@ export default function BarangMasukFormScreen() {
   const [selectedSupplier, setSelectedSupplier] =
     useState<BarangMasukSupplierRef | null>(null);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [originalQuantities, setOriginalQuantities] = useState<
+    Record<number, number>
+  >({});
+  const [originalPurchasePrices, setOriginalPurchasePrices] = useState<
+    Record<number, number>
+  >({});
 
   const [supplierModalVisible, setSupplierModalVisible] = useState(false);
   const [supplierQuery, setSupplierQuery] = useState("");
@@ -62,11 +74,53 @@ export default function BarangMasukFormScreen() {
           router.replace("/login");
           return;
         }
-        const res = await fetchBarangMasukReferensiApi(session.token);
-        setNoFaktur(res.no_faktur_otomatis);
-        setTanggalMasuk(res.tanggal_hari_ini);
+        const [res, detail] = await Promise.all([
+          fetchBarangMasukReferensiApi(session.token),
+          editId
+            ? fetchBarangMasukByIdApi(session.token, editId)
+            : Promise.resolve(null),
+        ]);
+        setNoFaktur(detail?.data.no_faktur ?? res.no_faktur_otomatis);
+        setTanggalMasuk(detail?.data.tanggal_masuk ?? res.tanggal_hari_ini);
+        setKeterangan(detail?.data.keterangan ?? "");
         setSuppliers(res.supplier);
         setProdukList(res.produk);
+        if (detail) {
+          const quantities: Record<number, number> = {};
+          const purchasePrices: Record<number, number> = {};
+          for (const item of detail.data.details ?? []) {
+            quantities[item.produk_id] = item.jumlah;
+            purchasePrices[item.produk_id] = item.harga_beli;
+          }
+          setOriginalQuantities(quantities);
+          setOriginalPurchasePrices(purchasePrices);
+          const supplier = res.supplier.find(
+            (item) => item.id === detail.data.supplier_id,
+          );
+          if (!supplier) {
+            throw new Error("Supplier pada transaksi ini tidak ditemukan.");
+          }
+          setSelectedSupplier(supplier);
+          setCartItems(
+            (detail.data.details ?? []).map((item) => {
+              const produk = res.produk.find(
+                (ref) => ref.id === item.produk_id,
+              );
+              if (!produk) {
+                throw new Error(
+                  `Produk pada transaksi ini (ID ${item.produk_id}) tidak ditemukan.`,
+                );
+              }
+              return {
+                produk,
+                jumlah: String(item.jumlah),
+                harga_beli: String(item.harga_beli),
+                originalJumlah: item.jumlah,
+                originalHargaBeli: item.harga_beli,
+              };
+            }),
+          );
+        }
       } catch (error) {
         const msg =
           error instanceof Error
@@ -80,7 +134,7 @@ export default function BarangMasukFormScreen() {
       }
     };
     loadRef();
-  }, []);
+  }, [editId]);
 
   const filteredSuppliers = useMemo(() => {
     const q = supplierQuery.trim().toLowerCase();
@@ -130,7 +184,14 @@ export default function BarangMasukFormScreen() {
     }
     setCartItems((prev) => [
       ...prev,
-      { produk, jumlah: "1", harga_beli: String(produk.harga_beli ?? 0) },
+      {
+        produk,
+        jumlah: "1",
+        harga_beli: String(produk.harga_beli ?? 0),
+        originalJumlah: originalQuantities[produk.id] ?? 0,
+        originalHargaBeli:
+          originalPurchasePrices[produk.id] ?? produk.harga_beli ?? 0,
+      },
     ]);
     setProdukModalVisible(false);
     setProdukQuery("");
@@ -224,15 +285,18 @@ export default function BarangMasukFormScreen() {
         router.replace("/login");
         return;
       }
-      const res = await createBarangMasukApi(session.token, {
+      const payload = {
         no_faktur: noFaktur.trim().toUpperCase(),
         tanggal_masuk: tanggalMasuk.trim(),
         supplier_id: selectedSupplier.id,
         keterangan: keterangan.trim() || undefined,
         items: itemsPayload,
-      });
+      };
+      const res = editId
+        ? await updateBarangMasukApi(session.token, editId, payload)
+        : await createBarangMasukApi(session.token, payload);
       Alert.alert(
-        "Transaksi Tersimpan",
+        editId ? "Perubahan Disimpan" : "Transaksi Tersimpan",
         res.message || "Barang masuk dicatat.",
         [{ text: "OK", onPress: () => router.back() }],
       );
@@ -252,7 +316,9 @@ export default function BarangMasukFormScreen() {
       <View style={styles.centerState}>
         <ActivityIndicator size="large" color="#0D9488" />
         <Text style={styles.emptySubtitle}>
-          Menyiapkan formulir barang masuk...
+          {editId
+            ? "Memuat transaksi untuk diedit..."
+            : "Menyiapkan formulir barang masuk..."}
         </Text>
       </View>
     );
@@ -275,7 +341,9 @@ export default function BarangMasukFormScreen() {
           entering={FadeInDown.duration(260).springify()}
           style={styles.sectionCard}
         >
-          <Text style={styles.sectionTitle}>Informasi Faktur Masuk</Text>
+          <Text style={styles.sectionTitle}>
+            {editId ? "Edit Transaksi Barang Masuk" : "Informasi Faktur Masuk"}
+          </Text>
           <View style={styles.rowTwoCol}>
             <View style={[styles.inputGroup, { flex: 1.2 }]}>
               <Text style={styles.inputLabel}>
@@ -394,9 +462,14 @@ export default function BarangMasukFormScreen() {
               const qtyNum = parseInt(item.jumlah || "0", 10) || 0;
               const hargaNum = parseInt(item.harga_beli || "0", 10) || 0;
               const subtotal = qtyNum * hargaNum;
-              const stokLama = item.produk.stok_produk?.stok_sekarang ?? 0;
+              const stokSaatIni = item.produk.stok_produk?.stok_sekarang ?? 0;
+              const stokSebelumItem = stokSaatIni - item.originalJumlah;
               const satuan = item.produk.satuan?.nama_satuan ?? "unit";
-              const isPriceChanged = hargaNum !== item.produk.harga_beli;
+              const isPriceChanged =
+                hargaNum !==
+                (editId
+                  ? item.originalHargaBeli
+                  : item.produk.harga_beli);
 
               return (
                 <View key={item.produk.id} style={styles.cartItemCard}>
@@ -406,8 +479,8 @@ export default function BarangMasukFormScreen() {
                         {item.produk.nama_produk}
                       </Text>
                       <Text style={styles.cartItemMeta}>
-                        {item.produk.kode_produk} &bull; Stok: {stokLama} &rarr;{" "}
-                        {stokLama + qtyNum} {satuan}
+                        {item.produk.kode_produk} &bull; Stok setelah disimpan:{" "}
+                        {stokSebelumItem + qtyNum} {satuan}
                       </Text>
                       {isPriceChanged && (
                         <View style={styles.priceChangedBadge}>
@@ -541,7 +614,7 @@ export default function BarangMasukFormScreen() {
             <>
               <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
               <Text style={styles.submitBtnText}>
-                Simpan &amp; Tambahkan Stok
+                {editId ? "Simpan Perubahan Transaksi" : "Simpan & Tambahkan Stok"}
               </Text>
             </>
           )}
